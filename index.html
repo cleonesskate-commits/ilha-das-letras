@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="description" content="Ilha das Letras — Um jogo divertido e colorido para ensinar crianças a ler em português, das vogais até pequenas histórias com áudio, voz e ilustrações!" />
+  <title>Ilha das Letras — Aprender a Ler Brincando</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%237cd4ff'/%3E%3Cpath d='M32 10 L39 25 L55 27 L43 38 L46 54 L32 46 L18 54 L21 38 L9 27 L25 25 Z' fill='%23ffc928' stroke='%23d99b00' stroke-width='3'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Decorative Sky Background -->
+  <div class="sky-backdrop" aria-hidden="true">
+    <div class="sun-glow"></div>
+    <div class="cloud cloud-1"></div>
+    <div class="cloud cloud-2"></div>
+    <div class="cloud cloud-3"></div>
+    <div class="cloud cloud-4"></div>
+    <div class="floating-hill hill-left"></div>
+    <div class="floating-hill hill-right"></div>
+  </div>
+
+  <!-- Confetti Canvas -->
+  <canvas id="confetti-canvas" aria-hidden="true"></canvas>
+
+  <!-- App Shell -->
+  <div class="app-shell">
+    <!-- Persistent Top Bar -->
+    <header class="top-bar">
+      <div class="top-bar-left">
+        <button id="btn-home" class="icon-pill-btn btn-home hidden" aria-label="Voltar ao mapa" title="Voltar ao mapa">
+          <span class="btn-icon" aria-hidden="true">🏠</span>
+          <span class="btn-label">Mapa</span>
+        </button>
+        <button id="brand-logo" class="brand-chip" aria-label="Ilha das Letras — Início">
+          <span class="brand-star" aria-hidden="true">✨</span>
+          <span class="brand-text">Ilha das Letras</span>
+        </button>
+      </div>
+
+      <div class="top-bar-stats" role="status" aria-live="polite">
+        <div class="stat-pill stat-stars" title="Estrelas mágicas">
+          <span class="stat-icon" aria-hidden="true">⭐</span>
+          <span id="stat-stars-count">0</span>
+        </div>
+        <div class="stat-pill stat-streak" title="Acertos seguidos">
+          <span class="stat-icon" aria-hidden="true">🔥</span>
+          <span id="stat-streak-count">0</span>
+        </div>
+        <button id="btn-stickers" class="stat-pill stat-stickers" title="Álbum de Figurinhas" aria-label="Abrir álbum de figurinhas">
+          <span class="stat-icon" aria-hidden="true">🏅</span>
+          <span id="stat-stickers-count">0/16</span>
+        </button>
+      </div>
+
+      <div class="top-bar-right">
+        <button id="btn-speed" class="icon-pill-btn btn-speed" title="Velocidade da voz" aria-label="Alternar velocidade da voz">
+          <span class="btn-icon" aria-hidden="true">🐢</span>
+          <span id="speed-label" class="btn-label">Normal</span>
+        </button>
+        <button id="btn-audio-toggle" class="icon-pill-btn btn-audio" title="Som e voz" aria-label="Ligar ou desligar som e voz">
+          <span id="audio-icon" class="btn-icon" aria-hidden="true">🔊</span>
+        </button>
+        <button id="btn-parents" class="icon-pill-btn btn-parents" title="Área dos Pais" aria-label="Abrir área dos pais">
+          <span class="btn-icon" aria-hidden="true">⚙️</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Screen Router -->
+    <main id="app-main" class="app-main" role="main">
+      <!-- Dynamic views rendered here by js/app.js -->
+    </main>
+
+    <!-- Lumi Mascot Floating Companion -->
+    <aside id="lumi-dock" class="lumi-dock" aria-live="polite">
+      <div id="lumi-bubble" class="lumi-bubble hidden">
+        <span id="lumi-text">Oi! Vamos brincar com as letras?</span>
+      </div>
+      <button id="lumi-btn" class="lumi-avatar-btn" aria-label="Ouvir dica do Lumi" title="Toque para ouvir o Lumi!">
+        <img src="assets/images/mascot-lumi.jpg" alt="Lumi, o tucano amigo" class="lumi-img" id="lumi-dock-img" />
+      </button>
+    </aside>
+  </div>
+
+  <!-- Stage Celebration Modal -->
+  <div id="modal-celebration" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="celeb-title">
+    <div class="modal-card celebration-card">
+      <div class="celeb-mascot-wrap">
+        <img src="assets/images/mascot-lumi.jpg" alt="Lumi comemorando" class="celeb-mascot" />
+      </div>
+      <h2 id="celeb-title" class="celeb-title">Parabéns!</h2>
+      <p id="celeb-subtitle" class="celeb-subtitle">Você completou a fase com brilho!</p>
+      <div id="celeb-stars" class="celeb-stars" aria-label="Estrelas conquistadas">
+        <span class="celeb-star">⭐</span>
+        <span class="celeb-star">⭐</span>
+        <span class="celeb-star">⭐</span>
+      </div>
+      <div id="celeb-reward-pill" class="celeb-reward-pill hidden">
+        <span id="celeb-reward-text">Nova figurinha desbloqueada!</span>
+      </div>
+      <div class="celeb-actions">
+        <button id="btn-celeb-replay" class="kid-btn kid-btn-secondary">
+          <span aria-hidden="true">🔄</span> Jogar de novo
+        </button>
+        <button id="btn-celeb-next" class="kid-btn kid-btn-primary">
+          Próxima fase <span aria-hidden="true">➡️</span>
+        </button>
+      </div>
+      <button id="btn-celeb-map" class="kid-link-btn">Voltar ao mapa dos mundos</button>
+    </div>
+  </div>
+
+  <!-- Sticker Album Modal -->
+  <div id="modal-stickers" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="stickers-title">
+    <div class="modal-card album-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="stickers-title" class="modal-title">🏅 Álbum de Figurinhas</h2>
+          <p id="stickers-subtitle" class="modal-subtitle">Brinque e ganhe estrelas para colecionar todas!</p>
+        </div>
+        <button class="modal-close-btn" data-close="modal-stickers" aria-label="Fechar álbum">✕</button>
+      </div>
+      <div id="stickers-grid" class="stickers-grid"></div>
+    </div>
+  </div>
+
+  <!-- Parent Area Modal -->
+  <div id="modal-parents" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="parents-title">
+    <div class="modal-card parents-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="parents-title" class="modal-title">👨‍👩‍👧 Área dos Pais</h2>
+          <p class="modal-subtitle">Acompanhe a jornada de leitura e ajuste o som</p>
+        </div>
+        <button class="modal-close-btn" data-close="modal-parents" aria-label="Fechar área dos pais">✕</button>
+      </div>
+
+      <!-- Simple Parent Gate -->
+      <div id="parent-gate" class="parent-gate">
+        <p class="parent-gate-prompt">Para continuar, resolva rapidinho:</p>
+        <div id="parent-gate-question" class="parent-gate-question">4 + 3 = ?</div>
+        <div class="parent-gate-row">
+          <input id="parent-gate-input" type="number" inputmode="numeric" class="parent-gate-input" placeholder="Resposta" aria-label="Resposta da conta" />
+          <button id="parent-gate-submit" class="kid-btn kid-btn-primary">Entrar</button>
+        </div>
+        <p id="parent-gate-error" class="parent-gate-error hidden">Quase! Tente de novo.</p>
+      </div>
+
+      <!-- Parent Dashboard Content -->
+      <div id="parent-content" class="parent-content hidden">
+        <div class="parent-settings-grid">
+          <label class="setting-row">
+            <div>
+              <strong>Voz (leitura falada)</strong>
+              <div class="setting-desc">Lê letras, sílabas, palavras e frases em voz alta</div>
+            </div>
+            <input type="checkbox" id="toggle-voice" class="kid-switch" checked />
+          </label>
+          <label class="setting-row">
+            <div>
+              <strong>Efeitos sonoros</strong>
+              <div class="setting-desc">Sons alegres ao acertar, estourar bolhas e juntar sílabas</div>
+            </div>
+            <input type="checkbox" id="toggle-sfx" class="kid-switch" checked />
+          </label>
+          <div class="setting-row">
+            <div>
+              <strong>Ritmo da voz</strong>
+              <div class="setting-desc">Devagar é ideal para quem está começando</div>
+            </div>
+            <div class="segmented-control">
+              <button id="rate-slow" class="seg-btn" type="button">Devagar</button>
+              <button id="rate-normal" class="seg-btn active" type="button">Normal</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div>
+              <strong>Voz do navegador</strong>
+              <div id="voice-status" class="setting-desc">Procurando voz em português...</div>
+            </div>
+            <select id="voice-select" class="voice-select" aria-label="Escolher voz"></select>
+          </div>
+        </div>
+
+        <div class="parent-section">
+          <h3 class="parent-section-title">Progresso por Mundo</h3>
+          <div id="parent-progress-list" class="parent-progress-list"></div>
+        </div>
+
+        <div class="parent-section">
+          <h3 class="parent-section-title">Palavras e Letras Praticadas</h3>
+          <div id="parent-mastered-chips" class="mastered-chips"></div>
+        </div>
+
+        <div class="parent-danger-row">
+          <button id="btn-test-voice" class="kid-btn kid-btn-secondary" type="button">🔊 Testar voz</button>
+          <button id="btn-reset-progress" class="kid-btn kid-btn-danger" type="button">Reiniciar progresso</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification (Sticker / Milestone) -->
+  <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite">
+    <span id="toast-icon" class="toast-icon">🌟</span>
+    <span id="toast-text">Nova figurinha!</span>
+  </div>
+
+  <!-- Classic Scripts (works smoothly on both file:// and HTTP servers) -->
+  <script src="js/audio.js"></script>
+  <script src="js/illustrations.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

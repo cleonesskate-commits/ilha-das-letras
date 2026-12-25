@@ -1,0 +1,10 @@
+# Arquivos locais de desenvolvimento
+.agents/
+.vscode/
+AGENTS.md
+
+# Vercel
+.vercel/
+
+# Segredos
+.env*
