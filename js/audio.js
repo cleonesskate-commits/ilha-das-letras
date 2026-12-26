@@ -6,12 +6,20 @@
   const synth = typeof window !== 'undefined' && 'speechSynthesis' in window ? window.speechSynthesis : null;
   let audioCtx = null;
   let availableVoices = [];
-  let selectedVoiceURI = '';
   let voiceEnabled = true;
   let sfxEnabled = true;
   let speechRateMode = 'normal'; // 'slow' | 'normal'
   let speakingToken = 0;
   let karaokeTimer = null;
+  let clipEl = null;
+
+  // Recorded narrators: each one has its own folder in assets/audio
+  const NARRATORS = [
+    { id: 'lila', name: 'Lila, a arara', icon: '🦜', desc: 'Alegre e animada', hello: 'Oi, amiguinho! Eu sou a Lila, a arara que adora repetir! Eu falo, e você fala comigo! Vamos brincar?' },
+    { id: 'nina', name: 'Nina, a macaquinha', icon: '🐵', desc: 'Voz mais fina e curiosa', hello: 'Oi! Eu sou a Nina, a macaquinha curiosa! Achei uma letra escondida na ilha! Vem descobrir comigo?' },
+    { id: 'cora', name: 'Cora, a coruja', icon: '🦉', desc: 'Professora calma, fala mais devagar', hello: 'Olá, meu bem! Eu sou a Cora, a coruja professora. Vamos ler juntos, bem devagar?' }
+  ];
+  let narrator = NARRATORS[0];
 
   function ensureAudioCtx() {
     if (!sfxEnabled) return null;
@@ -118,15 +126,12 @@
       .map((x) => x.voice);
 
     availableVoices = ptVoices.length > 0 ? ptVoices : all;
-    if (!selectedVoiceURI && availableVoices.length > 0) {
-      selectedVoiceURI = availableVoices[0].voiceURI;
-    }
     return availableVoices;
   }
 
   function getActiveVoice() {
     if (!availableVoices.length) refreshVoices();
-    return availableVoices.find((v) => v.voiceURI === selectedVoiceURI) || availableVoices[0] || null;
+    return availableVoices[0] || null;
   }
 
   function stopSpeech() {
@@ -135,9 +140,43 @@
       clearInterval(karaokeTimer);
       karaokeTimer = null;
     }
+    if (clipEl) clipEl.pause();
     if (synth) {
       try { synth.cancel(); } catch (_) {}
     }
+  }
+
+  /* ---- Recorded voice clips (js/voice-clips.js), with device voice as fallback ---- */
+  function getClip(text) {
+    const clips = window.IlhaVoiceClips || {};
+    const key = String(text || '').trim().toLowerCase();
+    return Object.prototype.hasOwnProperty.call(clips, key) ? `assets/audio/${narrator.id}/${clips[key]}` : null;
+  }
+
+  function playClip(src, onStart, onEnd, onFail) {
+    // One shared element: once a tap unlocks it on mobile, it stays unlocked
+    if (!clipEl) clipEl = new window.Audio();
+    let settled = false;
+    const settle = (cb) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(loadTimer);
+      cb();
+    };
+    const loadTimer = setTimeout(() => settle(() => {
+      clipEl.pause();
+      onFail();
+    }), 2500);
+    clipEl.onplaying = () => {
+      clearTimeout(loadTimer);
+      if (!settled) onStart();
+    };
+    clipEl.onended = () => settle(onEnd);
+    clipEl.onerror = () => settle(onFail);
+    clipEl.src = src;
+    clipEl.playbackRate = speechRateMode === 'slow' ? 0.85 : 1;
+    const started = clipEl.play();
+    if (started) started.catch(() => settle(onFail));
   }
 
   function getRate(override) {
@@ -151,7 +190,24 @@
     const onStart = opts.onStart || (() => {});
     const onEnd = opts.onEnd || (() => {});
     const cleanText = String(text || '').trim();
-    if (!cleanText || !voiceEnabled || !synth) {
+    if (!cleanText || !voiceEnabled) {
+      onEnd();
+      return;
+    }
+
+    const ifCurrent = (fn) => () => { if (myToken === speakingToken) fn(); };
+    const clip = getClip(cleanText);
+    if (clip) {
+      playClip(clip, ifCurrent(onStart), ifCurrent(onEnd), ifCurrent(() => speakWithDevice(cleanText, opts, myToken)));
+      return;
+    }
+    speakWithDevice(cleanText, opts, myToken);
+  }
+
+  function speakWithDevice(cleanText, opts, myToken) {
+    const onStart = opts.onStart || (() => {});
+    const onEnd = opts.onEnd || (() => {});
+    if (!synth) {
       onEnd();
       return;
     }
@@ -208,6 +264,19 @@
       const delay = typeof item === 'object' && item.delay ? item.delay : 140;
       const rate = typeof item === 'object' && item.rate ? item.rate : undefined;
       if (typeof item === 'object' && item.onBefore) item.onBefore();
+      const clip = voiceEnabled ? getClip(text) : null;
+      if (clip) {
+        playClip(clip, () => {}, () => {
+          if (myToken === speakingToken) setTimeout(next, delay);
+        }, () => {
+          if (myToken === speakingToken) speakItem(text, rate, delay);
+        });
+        return;
+      }
+      speakItem(text, rate, delay);
+    }
+
+    function speakItem(text, rate, delay) {
       if (!voiceEnabled || !synth) {
         setTimeout(next, delay + 280);
         return;
@@ -245,6 +314,37 @@
     stopSpeech();
     const myToken = speakingToken;
     const fullText = words.join(' ');
+
+    const clip = voiceEnabled ? getClip(fullText) : null;
+    if (clip) {
+      const stopTimer = () => {
+        clearInterval(karaokeTimer);
+        karaokeTimer = null;
+      };
+      // Share the recording between the words by length; short words still get a minimum
+      const weights = words.map((w) => w.length + 1.5 + (/[.!?,]$/.test(w) ? 2 : 0));
+      const total = weights.reduce((a, b) => a + b, 0);
+      playClip(clip, () => {
+        karaokeTimer = setInterval(() => {
+          if (myToken !== speakingToken || !clipEl.duration) return;
+          let left = (clipEl.currentTime / clipEl.duration) * total;
+          const idx = weights.findIndex((w) => (left -= w) < 0);
+          onWordIndex(idx < 0 ? words.length - 1 : idx);
+        }, 60);
+      }, () => {
+        if (myToken !== speakingToken) return;
+        stopTimer();
+        onWordIndex(-1);
+        if (onDone) onDone();
+      }, () => {
+        if (myToken === speakingToken) karaokeWithDevice(words, fullText, myToken, onWordIndex, onDone);
+      });
+      return;
+    }
+    karaokeWithDevice(words, fullText, myToken, onWordIndex, onDone);
+  }
+
+  function karaokeWithDevice(words, fullText, myToken, onWordIndex, onDone) {
     const rate = getRate(speechRateMode === 'slow' ? 0.68 : 0.88);
     const msPerWord = speechRateMode === 'slow' ? 680 : 480;
 
@@ -343,12 +443,7 @@
   if (synth) {
     refreshVoices();
     if (typeof synth.onvoiceschanged !== 'undefined') {
-      synth.onvoiceschanged = () => {
-        refreshVoices();
-        if (window.IlhaAudio && typeof window.IlhaAudio.onVoicesUpdated === 'function') {
-          window.IlhaAudio.onVoicesUpdated(availableVoices);
-        }
-      };
+      synth.onvoiceschanged = () => refreshVoices();
     }
   }
 
@@ -358,10 +453,9 @@
     speakSequence,
     speakWithKaraoke,
     stopSpeech,
-    refreshVoices,
-    getVoices: () => availableVoices,
-    getSelectedVoiceURI: () => selectedVoiceURI,
-    setSelectedVoiceURI: (uri) => { selectedVoiceURI = uri; },
+    narrators: NARRATORS,
+    getNarrator: () => narrator,
+    setNarrator: (id) => { narrator = NARRATORS.find((n) => n.id === id) || NARRATORS[0]; },
     isVoiceEnabled: () => voiceEnabled,
     setVoiceEnabled: (val) => {
       voiceEnabled = !!val;
@@ -371,7 +465,6 @@
     setSfxEnabled: (val) => { sfxEnabled = !!val; },
     getRateMode: () => speechRateMode,
     setRateMode: (mode) => { speechRateMode = mode === 'slow' ? 'slow' : 'normal'; },
-    hasSpeechSupport: () => !!synth,
-    onVoicesUpdated: null
+    hasSpeechSupport: () => !!synth
   };
 })();

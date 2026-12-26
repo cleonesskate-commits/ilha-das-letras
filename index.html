@@ -39,6 +39,7 @@
           <span class="brand-star" aria-hidden="true">✨</span>
           <span class="brand-text">Ilha das Letras</span>
         </button>
+        <button id="btn-profile" class="icon-pill-btn btn-profile" type="button"></button>
       </div>
 
       <div class="top-bar-stats" role="status" aria-live="polite">
@@ -81,7 +82,7 @@
         <span id="lumi-text">Oi! Vamos brincar com as letras?</span>
       </div>
       <button id="lumi-btn" class="lumi-avatar-btn" aria-label="Ouvir dica do Lumi" title="Toque para ouvir o Lumi!">
-        <img src="assets/images/mascot-lumi.jpg" alt="Lumi, o tucano amigo" class="lumi-img" id="lumi-dock-img" />
+        <img src="assets/images/mascot-lumi.webp" alt="Lumi, o tucano amigo" class="lumi-img" id="lumi-dock-img" />
       </button>
     </aside>
   </div>
@@ -90,7 +91,7 @@
   <div id="modal-celebration" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="celeb-title">
     <div class="modal-card celebration-card">
       <div class="celeb-mascot-wrap">
-        <img src="assets/images/mascot-lumi.jpg" alt="Lumi comemorando" class="celeb-mascot" />
+        <img src="assets/images/mascot-lumi.webp" alt="Lumi comemorando" class="celeb-mascot" />
       </div>
       <h2 id="celeb-title" class="celeb-title">Parabéns!</h2>
       <p id="celeb-subtitle" class="celeb-subtitle">Você completou a fase com brilho!</p>
@@ -124,7 +125,9 @@
         </div>
         <button class="modal-close-btn" data-close="modal-stickers" aria-label="Fechar álbum">✕</button>
       </div>
-      <div id="stickers-grid" class="stickers-grid"></div>
+      <div class="modal-body">
+        <div id="stickers-grid" class="stickers-grid"></div>
+      </div>
     </div>
   </div>
 
@@ -139,12 +142,13 @@
         <button class="modal-close-btn" data-close="modal-parents" aria-label="Fechar área dos pais">✕</button>
       </div>
 
+      <div class="modal-body">
       <!-- Simple Parent Gate -->
       <div id="parent-gate" class="parent-gate">
         <p class="parent-gate-prompt">Para continuar, resolva rapidinho:</p>
         <div id="parent-gate-question" class="parent-gate-question">4 + 3 = ?</div>
         <div class="parent-gate-row">
-          <input id="parent-gate-input" type="number" inputmode="numeric" class="parent-gate-input" placeholder="Resposta" aria-label="Resposta da conta" />
+          <input id="parent-gate-input" type="text" inputmode="numeric" maxlength="3" autocomplete="off" class="kid-input is-short" placeholder="Resposta" aria-label="Resposta da conta" />
           <button id="parent-gate-submit" class="kid-btn kid-btn-primary">Entrar</button>
         </div>
         <p id="parent-gate-error" class="parent-gate-error hidden">Quase! Tente de novo.</p>
@@ -152,6 +156,10 @@
 
       <!-- Parent Dashboard Content -->
       <div id="parent-content" class="parent-content hidden">
+        <div class="setting-row parent-profile-row">
+          <div id="parent-profile" class="parent-profile"></div>
+          <button id="btn-edit-profile" class="kid-btn kid-btn-secondary is-compact" type="button">Editar perfil</button>
+        </div>
         <div class="parent-settings-grid">
           <label class="setting-row">
             <div>
@@ -167,6 +175,13 @@
             </div>
             <input type="checkbox" id="toggle-sfx" class="kid-switch" checked />
           </label>
+          <label class="setting-row">
+            <div>
+              <strong>Microfone no Treine com a IA</strong>
+              <div class="setting-desc">O Chrome pode enviar a voz ao serviço de fala dele; o jogo não grava</div>
+            </div>
+            <input type="checkbox" id="toggle-mic" class="kid-switch" />
+          </label>
           <div class="setting-row">
             <div>
               <strong>Ritmo da voz</strong>
@@ -179,10 +194,10 @@
           </div>
           <div class="setting-row">
             <div>
-              <strong>Voz do navegador</strong>
-              <div id="voice-status" class="setting-desc">Procurando voz em português...</div>
+              <strong>Voz do jogo</strong>
+              <div id="voice-status" class="setting-desc"></div>
             </div>
-            <select id="voice-select" class="voice-select" aria-label="Escolher voz"></select>
+            <select id="voice-select" class="voice-select" aria-label="Escolher a voz do jogo"></select>
           </div>
         </div>
 
@@ -201,6 +216,21 @@
           <button id="btn-reset-progress" class="kid-btn kid-btn-danger" type="button">Reiniciar progresso</button>
         </div>
       </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Profile Window (picker and form rendered by js/app.js) -->
+  <div id="modal-profile" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="profile-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="profile-title" class="modal-title">Quem vai brincar?</h2>
+          <p id="profile-subtitle" class="modal-subtitle"></p>
+        </div>
+        <button class="modal-close-btn" data-close="modal-profile" aria-label="Fechar perfis">✕</button>
+      </div>
+      <div id="profile-body" class="modal-body"></div>
     </div>
   </div>
 
@@ -211,9 +241,11 @@
   </div>
 
   <!-- Classic Scripts (works smoothly on both file:// and HTTP servers) -->
+  <script src="js/voice-clips.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/illustrations.js"></script>
   <script src="js/data.js"></script>
+  <script src="js/leitura.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

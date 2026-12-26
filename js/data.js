@@ -71,7 +71,7 @@
     ME: { c: 'M', v: 'E', syl: 'ME', tts: 'mé', word: 'MEL', art: 'abelha' },
     MI: { c: 'M', v: 'I', syl: 'MI', tts: 'mi', word: 'MILHO', art: 'pipoca' },
     MO: { c: 'M', v: 'O', syl: 'MO', tts: 'mó', word: 'MOLA', art: 'estrela' },
-    MU: { c: 'M', v: 'U', syl: 'MU', tts: 'mu', word: 'MÚSICA', art: 'estrela' },
+    MU: { c: 'M', v: 'U', syl: 'MU', tts: 'mu', word: 'MÚSICA', art: 'musica' },
 
     NA: { c: 'N', v: 'A', syl: 'NA', tts: 'ná', word: 'BANANA', art: 'banana' },
     NE: { c: 'N', v: 'E', syl: 'NE', tts: 'né', word: 'NEVE', art: 'nuvem' },

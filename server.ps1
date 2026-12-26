@@ -18,6 +18,7 @@ $MimeTypes = @{
   ".ico"  = "image/x-icon"
   ".webp" = "image/webp"
   ".woff2"= "font/woff2"
+  ".mp3"  = "audio/mpeg"
 }
 
 $Listener = New-Object System.Net.HttpListener

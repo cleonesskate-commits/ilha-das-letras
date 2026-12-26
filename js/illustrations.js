@@ -6,14 +6,17 @@
 (function () {
   // Generated storybook images saved in assets/images/
   const IMAGE_MAP = {
-    lumi: 'assets/images/mascot-lumi.jpg',
-    abelha: 'assets/images/word-abelha.jpg',
-    ilha: 'assets/images/word-ilha.jpg',
-    ovo: 'assets/images/word-ovo.jpg',
-    urso: 'assets/images/word-urso.jpg',
-    gato: 'assets/images/word-gato.jpg',
-    pato: 'assets/images/word-pato.jpg'
+    lumi: 'assets/images/mascot-lumi.webp',
+    abelha: 'assets/images/word-abelha.webp',
+    ilha: 'assets/images/word-ilha.webp',
+    ovo: 'assets/images/word-ovo.webp',
+    urso: 'assets/images/word-urso.webp',
+    gato: 'assets/images/word-gato.webp',
+    pato: 'assets/images/word-pato.webp'
   };
+
+  // Shown only if a picture fails to load
+  const EMOJI_FALLBACK = { lumi: '🐦', abelha: '🐝', ilha: '🏝️', ovo: '🥚', urso: '🐻', gato: '🐱', pato: '🦆' };
 
   // Cohesive flat-storybook SVG illustrations for additional vocabulary
   const SVG_MAP = {
@@ -405,6 +408,18 @@
       <circle cx="80" cy="100" r="10" fill="#57bcff"/>
     </svg>`,
 
+    musica: `<svg viewBox="0 0 160 160" class="illus-svg">
+      <path d="M58 116V40l70-16v78" fill="none" stroke="#7444db" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+      <path d="M58 58l70-16" stroke="#9b6bff" stroke-width="14"/>
+      <ellipse cx="42" cy="118" rx="24" ry="19" fill="#9b6bff" stroke="#7444db" stroke-width="5"/>
+      <ellipse cx="112" cy="104" rx="24" ry="19" fill="#ff8fc4" stroke="#d4448b" stroke-width="5"/>
+      <circle cx="35" cy="114" r="3.5" fill="#25344f"/><circle cx="49" cy="114" r="3.5" fill="#25344f"/>
+      <path d="M36 123q6 6 12 0" stroke="#25344f" stroke-width="3" stroke-linecap="round" fill="none"/>
+      <circle cx="105" cy="100" r="3.5" fill="#25344f"/><circle cx="119" cy="100" r="3.5" fill="#25344f"/>
+      <path d="M106 109q6 6 12 0" stroke="#25344f" stroke-width="3" stroke-linecap="round" fill="none"/>
+      <path d="M22 44l4 10 10 4-10 4-4 10-4-10-10-4 10-4z" fill="#ffd43b"/>
+    </svg>`,
+
     estrela: `<svg viewBox="0 0 160 160" class="illus-svg">
       <polygon points="80,16 99,58 144,62 110,92 120,138 80,114 40,138 50,92 16,62 61,58" fill="#ffd43b" stroke="#f0a800" stroke-width="5" stroke-linejoin="round"/>
       <circle cx="66" cy="76" r="5" fill="#7c4d00"/>
@@ -417,8 +432,7 @@
     const k = String(key || 'estrela').toLowerCase();
     const imgSrc = IMAGE_MAP[k];
     if (imgSrc) {
-      const safeAlt = altText || k;
-      return `<div class="illus-box ${extraClass}"><img src="${imgSrc}" alt="${safeAlt}" class="illus-img" loading="eager" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='block';" /><div style="display:none;width:100%;height:100%;">${SVG_MAP[k] || SVG_MAP.estrela}</div></div>`;
+      return `<div class="illus-box ${extraClass}"><img src="${imgSrc}" alt="${altText}" class="illus-img" loading="eager" onerror="this.hidden=true; this.nextElementSibling.hidden=false;" /><span class="illus-emoji" aria-hidden="true" hidden>${EMOJI_FALLBACK[k]}</span></div>`;
     }
     return `<div class="illus-box ${extraClass}">${SVG_MAP[k] || SVG_MAP.estrela}</div>`;
   }

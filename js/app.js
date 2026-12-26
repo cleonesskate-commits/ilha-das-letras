@@ -8,7 +8,67 @@
   const Data = window.IlhaData;
   const Art = window.IlhaArt;
 
-  /* ---------------- Persistent State ---------------- */
+  /* ---------------- Child Profiles ---------------- */
+  const PROFILES_KEY = 'ilha_das_letras_perfis_v1';
+  const AVATARS = ['gato', 'pato', 'urso', 'abelha', 'lumi', 'elefante'];
+  // What the child already knows weighs more than age; no world is ever locked
+  const LEVELS = [
+    { id: 'nada', emoji: '🌱', label: 'Ainda não conhece as letras', startWorld: 'w1', options: 2 },
+    { id: 'letras', emoji: '🔤', label: 'Já conhece as letras', startWorld: 'w2', options: 3 },
+    { id: 'silabas', emoji: '🧩', label: 'Já junta sílabas', startWorld: 'w3', options: 3 },
+    { id: 'palavras', emoji: '📖', label: 'Já lê palavras', startWorld: 'w5', options: 4 }
+  ];
+
+  function loadBook() {
+    const empty = { activeId: null, profiles: [], micAllowed: false };
+    try {
+      return Object.assign(empty, JSON.parse(localStorage.getItem(PROFILES_KEY)) || {});
+    } catch (_) {
+      return empty;
+    }
+  }
+
+  function saveBook() {
+    try {
+      localStorage.setItem(PROFILES_KEY, JSON.stringify(book));
+    } catch (_) {}
+  }
+
+  const book = loadBook();
+  let profile = book.profiles.find((p) => p.id === book.activeId) || null;
+
+  function stateKey() {
+    return profile ? `${STORAGE_KEY}:${profile.id}` : STORAGE_KEY;
+  }
+
+  function levelOf(p) {
+    return LEVELS.find((l) => l.id === (p && p.level)) || null;
+  }
+
+  function suggestedLevel(age) {
+    if (age <= 4) return 'nada';
+    if (age === 5) return 'letras';
+    return age === 6 ? 'silabas' : 'palavras';
+  }
+
+  // How many answers to show: knowledge first, then age, then how the child is doing
+  function optionCount() {
+    const lvl = levelOf(profile);
+    const base = lvl ? lvl.options : 3;
+    const byAge = !profile ? 0 : profile.age <= 4 ? -1 : profile.age >= 8 ? 1 : 0;
+    return Math.max(2, Math.min(4, base + byAge + state.adapt));
+  }
+
+  // Children who already read get to try before hearing the answer
+  function readsAlone() {
+    return !!profile && profile.level === 'palavras';
+  }
+
+  function esc(text) {
+    return String(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  }
+
+  /* ---------------- Persistent State (one per profile) ---------------- */
   function defaultState() {
     return {
       stages: {},          // { 'w1-s1': 3 } (best stars 1-3)
@@ -19,13 +79,17 @@
       mastered: [],        // ['A', 'B', 'BA', 'BOLA', ...]
       voiceEnabled: true,
       sfxEnabled: true,
-      rateMode: 'normal'
+      rateMode: 'normal',
+      narrator: 'lila',    // who speaks: lila | nina | cora
+      training: {},        // { palavras: 4 } (best stars 0-5)
+      adapt: 0,            // -1 easier, +1 harder, from recent results
+      perfectRuns: 0
     };
   }
 
   function loadState() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(stateKey());
       if (!raw) return defaultState();
       const parsed = JSON.parse(raw);
       return Object.assign(defaultState(), parsed);
@@ -38,7 +102,7 @@
 
   function saveState() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(stateKey(), JSON.stringify(state));
     } catch (_) {}
   }
 
@@ -46,6 +110,7 @@
     Audio.setVoiceEnabled(state.voiceEnabled);
     Audio.setSfxEnabled(state.sfxEnabled);
     Audio.setRateMode(state.rateMode);
+    Audio.setNarrator(state.narrator);
 
     const speedBtn = document.getElementById('btn-speed');
     const speedLabel = document.getElementById('speed-label');
@@ -112,7 +177,6 @@
   const btnHome = document.getElementById('btn-home');
   let lumiTimer = null;
   let lastHintFn = () => Audio.speak('Oi! Escolha um mundo colorido para brincar e aprender a ler!');
-  let currentView = { name: 'home', worldId: null, stageId: null };
   let activeSession = null;
 
   function shuffle(arr) {
@@ -236,12 +300,15 @@
   }
 
   function findNextUncompletedStage() {
-    for (const w of Data.WORLDS) {
+    const lvl = levelOf(profile);
+    const start = lvl ? Data.WORLDS.findIndex((w) => w.id === lvl.startWorld) : 0;
+    const ordered = [...Data.WORLDS.slice(start), ...Data.WORLDS.slice(0, start)];
+    for (const w of ordered) {
       for (const st of w.stages) {
         if (!state.stages[st.id]) return { world: w, stage: st };
       }
     }
-    return { world: Data.WORLDS[0], stage: Data.WORLDS[0].stages[0] };
+    return { world: ordered[0], stage: ordered[0].stages[0] };
   }
 
   function getWorld(worldId) {
@@ -282,8 +349,8 @@
     clearStepTimer();
     Audio.stopSpeech();
     activeSession = null;
-    currentView = { name: 'home', worldId: null, stageId: null };
-    btnHome.classList.add('hidden');
+    leaveTraining();
+    setView('home');
     lastHintFn = () => Audio.speak('Toque em um dos cinco mundos para começar a aprender a ler brincando!');
 
     const snap = statsSnapshot();
@@ -294,12 +361,16 @@
       const doneCount = w.stages.filter((s) => state.stages[s.id] > 0).length;
       const earned = w.stages.reduce((a, s) => a + (state.stages[s.id] || 0), 0);
       const maxStars = w.stages.length * 3;
+      const isSuggested = !!profile && w.id === levelOf(profile).startWorld && doneCount < w.stages.length;
       return `
         <button class="world-card" data-world="${w.id}"
           style="--world-color:${w.color}; --world-dark:${w.dark}; --world-soft:${w.soft};">
           <div class="world-card-top">
             <div class="world-icon-badge" aria-hidden="true">${w.emoji}</div>
-            <span class="world-level-tag">Nível ${w.levelNum}</span>
+            <div class="world-tags">
+              ${isSuggested ? '<span class="world-start-tag">Comece aqui</span>' : ''}
+              <span class="world-level-tag">Nível ${w.levelNum}</span>
+            </div>
           </div>
           <h3 class="world-title">${w.title}</h3>
           <p class="world-desc">${w.desc}</p>
@@ -314,7 +385,7 @@
     mainEl.innerHTML = `
       <section class="home-hero">
         <div class="hero-copy">
-          <div class="hero-badge">🎮 Jogo Educativo com Voz e Imagens</div>
+          <div class="hero-badge">${profile ? `👋 Oi, ${esc(profile.name)}!` : '🎮 Jogo Educativo com Voz e Imagens'}</div>
           <h1 class="hero-title">Aprender a ler é uma <span>grande aventura!</span></h1>
           <p class="hero-desc">
             Venha com o Lumi explorar as vogais, o alfabeto, sílabas mágicas, palavras e historinhas faladas!
@@ -337,8 +408,26 @@
             </div>
           </div>
         </div>
-        <div class="hero-mascot-box">
-          <img src="assets/images/mascot-lumi.jpg" alt="Lumi, seu amigo tucano" class="hero-mascot-img" />
+        <div class="hero-scene">
+          <svg class="hero-landscape" viewBox="0 0 440 340" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+            <rect width="440" height="340" fill="#c9efff"/>
+            <circle cx="372" cy="62" r="34" fill="#ffd84d"/>
+            <g fill="#fff"><path d="M36 92a20 20 0 0 1 38-9 17 17 0 0 1 28 12 14 14 0 0 1-3 27H42a16 16 0 0 1-6-30z"/><path d="M246 48a15 15 0 0 1 28-7 13 13 0 0 1 21 9 10 10 0 0 1-2 20h-43a12 12 0 0 1-4-22z"/></g>
+            <path d="M0 206q28-10 55 0t55 0 55 0 55 0 55 0 55 0 55 0 55 0v134H0z" fill="#4fc6e8"/>
+            <path d="M0 226q28-9 55 0t55 0 55 0 55 0 55 0 55 0 55 0 55 0v114H0z" fill="#38b2d8"/>
+            <path d="M-20 340C10 262 120 236 220 236s210 26 240 104z" fill="#ffe3a1"/>
+            <path d="M-20 340C30 290 130 270 220 270s190 20 240 70z" fill="#ffd57d"/>
+            <g><path d="M58 262c4-50 2-86-10-122l13-3c13 38 17 74 15 125z" fill="#a8723f"/>
+            <g fill="#35ab63"><path d="M54 140C30 112 6 112-10 128c24-4 42 2 64 12z"/><path d="M54 140C44 104 22 90 0 92c24 8 40 24 54 48z"/><path d="M54 140C58 104 80 88 104 92 80 100 66 116 54 140z"/><path d="M54 140c24-26 48-26 66-8-26-6-44-2-66 8z"/><path d="M54 140c22-4 38 8 44 28-16-16-28-22-44-28z"/></g>
+            <circle cx="50" cy="146" r="7" fill="#7a4e28"/><circle cx="62" cy="147" r="7" fill="#8d5c31"/></g>
+          </svg>
+          <img src="assets/images/word-abelha.webp" alt="Abelha" class="hero-animal is-abelha" />
+          <img src="assets/images/word-urso.webp" alt="Urso" class="hero-animal is-urso" />
+          <img src="assets/images/word-pato.webp" alt="Pato" class="hero-animal is-pato" />
+          <button id="btn-hero-lumi" class="hero-animal is-lumi" type="button" aria-label="Ouvir o Lumi">
+            <img src="assets/images/mascot-lumi.webp" alt="" />
+          </button>
+          <img src="assets/images/word-gato.webp" alt="Gato" class="hero-animal is-gato" />
         </div>
       </section>
 
@@ -347,6 +436,19 @@
       </div>
       <section class="worlds-grid">
         ${worldsHtml}
+        <button class="world-card" id="card-train" type="button"
+          style="--world-color:var(--pink); --world-dark:var(--pink-dark); --world-soft:#fff0f7;">
+          <div class="world-card-top">
+            <div class="world-icon-badge" aria-hidden="true">🎤</div>
+            <span class="world-level-tag">Leitura em Voz</span>
+          </div>
+          <h3 class="world-title">Treine com a IA</h3>
+          <p class="world-desc">Leia as letras, palavras e textos em voz alta e receba ajuda da IA!</p>
+          <div class="world-footer">
+            <span class="world-stars">⭐ ${TRAIN_MODES.reduce((n, m) => n + (state.training[m.id] || 0), 0)}/${TRAIN_MODES.length * TRAIN_SIZE}</span>
+            <span class="world-stages-count">${TRAIN_MODES.length} treinos</span>
+          </div>
+        </button>
       </section>
     `;
 
@@ -358,7 +460,15 @@
       Audio.sfx.tap();
       openStickersModal();
     });
-    mainEl.querySelectorAll('.world-card').forEach((card) => {
+    document.getElementById('btn-hero-lumi').addEventListener('click', () => {
+      Audio.sfx.pop();
+      lastHintFn();
+    });
+    document.getElementById('card-train').addEventListener('click', () => {
+      Audio.sfx.tap();
+      openTraining();
+    });
+    mainEl.querySelectorAll('.world-card[data-world]').forEach((card) => {
       card.addEventListener('click', () => {
         Audio.sfx.tap();
         renderWorldStages(card.dataset.world);
@@ -371,11 +481,11 @@
     clearStepTimer();
     Audio.stopSpeech();
     activeSession = null;
+    leaveTraining();
     const world = getWorld(worldId);
     if (!world) return renderHome();
 
-    currentView = { name: 'world', worldId, stageId: null };
-    btnHome.classList.remove('hidden');
+    setView('world');
     lastHintFn = () => Audio.speak(`${world.title}. Escolha uma fase para jogar!`);
 
     const tilesHtml = world.stages.map((st, idx) => {
@@ -428,8 +538,8 @@
     const stage = getStage(worldId, stageId);
     if (!world || !stage) return renderHome();
 
-    currentView = { name: 'stage', worldId, stageId };
-    btnHome.classList.remove('hidden');
+    leaveTraining();
+    setView('stage');
 
     activeSession = {
       world,
@@ -481,14 +591,25 @@
       stepTimer = null;
     }
   }
-  function scheduleStepAdvance(sessionRef, expectedStep, delayMs) {
+  // Next question only after the praise is heard to the end (with a limit, in case the voice fails)
+  function advanceAfterSpeech(say, minMs = 1200) {
+    const session = activeSession;
+    const step = session.step;
+    let spoken = false;
+    let waited = false;
+    const go = () => {
+      if (!spoken || !waited || activeSession !== session || session.step !== step) return;
+      clearStepTimer();
+      session.step += 1;
+      renderCurrentStep();
+    };
     clearStepTimer();
     stepTimer = setTimeout(() => {
-      stepTimer = null;
-      if (activeSession !== sessionRef || sessionRef.step !== expectedStep) return;
-      sessionRef.step += 1;
-      renderCurrentStep();
-    }, delayMs);
+      waited = true;
+      if (!spoken) stepTimer = setTimeout(() => { spoken = true; go(); }, 9000);
+      go();
+    }, minMs);
+    say(() => { spoken = true; go(); });
   }
 
   function updateGameProgress() {
@@ -632,7 +753,7 @@
   function renderListenLetterStep() {
     const targetKey = activeSession.stage.items[activeSession.step];
     const target = Data.ALPHABET[targetKey];
-    const distractors = shuffle(activeSession.stage.pool.filter((k) => k !== targetKey)).slice(0, 2);
+    const distractors = shuffle(activeSession.stage.pool.filter((k) => k !== targetKey)).slice(0, optionCount() - 1);
     const options = shuffle([targetKey, ...distractors]);
 
     const speakQ = (onEnd) => {
@@ -666,8 +787,7 @@
           card.classList.add('is-correct');
           addMastered(targetKey);
           const msg = recordCorrect();
-          Audio.speak(`${msg} Essa é a letra ${target.tts}, de ${target.wordTts}!`);
-          scheduleStepAdvance(activeSession, activeSession.step, 1350);
+          advanceAfterSpeech((onEnd) => Audio.speak(`${msg} Essa é a letra ${target.tts}, de ${target.wordTts}!`, { onEnd }));
         } else {
           card.classList.add('is-wrong');
           recordWrong();
@@ -693,10 +813,10 @@
       ['#ff78ba', '#d1438a']
     ];
 
-    // Always place 3 matching target bubbles + 5 distractors
+    // Always place 3 matching target bubbles; the number of distractors follows the difficulty
     const bubbleLetters = shuffle([
       targetKey, targetKey, targetKey,
-      ...Array.from({ length: 5 }, () => pick(vowels.filter((v) => v !== targetKey)))
+      ...Array.from({ length: optionCount() * 2 - 1 }, () => pick(vowels.filter((v) => v !== targetKey)))
     ]);
     let remaining = 3;
 
@@ -740,8 +860,7 @@
             activeSession.locked = true;
             addMastered(targetKey);
             recordCorrect();
-            Audio.speak(`Muito bem! Você achou todas as bolhas ${target.tts}!`);
-            scheduleStepAdvance(activeSession, activeSession.step, 1350);
+            advanceAfterSpeech((onEnd) => Audio.speak(`Muito bem! Você achou todas as bolhas ${target.tts}!`, { onEnd }));
           } else {
             Audio.speak(target.tts, { rate: 0.95 });
           }
@@ -761,7 +880,7 @@
     const targetKey = activeSession.stage.items[activeSession.step];
     const target = Data.ALPHABET[targetKey];
     const allKeys = Object.keys(Data.ALPHABET);
-    const distractors = shuffle(allKeys.filter((k) => k !== targetKey)).slice(0, 3);
+    const distractors = shuffle(allKeys.filter((k) => k !== targetKey)).slice(0, optionCount() - 1);
     const options = shuffle([targetKey, ...distractors]);
 
     const speakQ = (onEnd) => {
@@ -804,8 +923,7 @@
           addMastered(targetKey);
           addMastered(target.word);
           recordCorrect();
-          Audio.speak(`Isso! ${target.wordTts} começa com ${target.tts}!`);
-          scheduleStepAdvance(activeSession, activeSession.step, 1400);
+          advanceAfterSpeech((onEnd) => Audio.speak(`Isso! ${target.wordTts} começa com ${target.tts}!`, { onEnd }));
         } else {
           card.classList.add('is-wrong');
           recordWrong();
@@ -931,7 +1049,7 @@
     const targetSyl = activeSession.stage.items[activeSession.step];
     const targetTts = Data.getSyllableTts(targetSyl);
     const pool = activeSession.stage.items.filter((x) => x !== targetSyl);
-    const distractors = shuffle(pool).slice(0, 2);
+    const distractors = shuffle(pool).slice(0, optionCount() - 1);
     const options = shuffle([targetSyl, ...distractors]);
 
     const speakQ = (onEnd) => {
@@ -961,8 +1079,7 @@
           card.classList.add('is-correct');
           addMastered(targetSyl);
           recordCorrect();
-          Audio.speak(`Isso mesmo! ${targetTts}!`);
-          scheduleStepAdvance(activeSession, activeSession.step, 1250);
+          advanceAfterSpeech((onEnd) => Audio.speak(`Isso mesmo! ${targetTts}!`, { onEnd }));
         } else {
           card.classList.add('is-wrong');
           recordWrong();
@@ -981,7 +1098,7 @@
     const targetSyllables = data.syllables;
     const bankItems = shuffle([
       ...targetSyllables.map((text, idx) => ({ id: `t-${idx}`, text })),
-      ...data.distractors.slice(0, 2).map((text, idx) => ({ id: `d-${idx}`, text }))
+      ...data.distractors.slice(0, optionCount() - 1).map((text, idx) => ({ id: `d-${idx}`, text }))
     ]);
     const placed = new Array(targetSyllables.length).fill(null);
 
@@ -1055,11 +1172,10 @@
         slotEls.forEach((s) => s.classList.add('is-solved'));
         addMastered(data.word);
         recordCorrect();
-        Audio.speakSequence([
+        advanceAfterSpeech((onEnd) => Audio.speakSequence([
           { text: 'Muito bem!', delay: 180 },
           { text: data.word.toLowerCase(), delay: 80, rate: 0.78 }
-        ]);
-        scheduleStepAdvance(activeSession, activeSession.step, 1600);
+        ], onEnd));
       } else {
         slotEls.forEach((s) => s.classList.add('is-wrong'));
         recordWrong();
@@ -1117,7 +1233,7 @@
   function renderWordQuizStep() {
     const targetKey = activeSession.stage.items[activeSession.step];
     const target = Data.WORDS[targetKey];
-    const distractors = shuffle(Object.keys(Data.WORDS).filter((k) => k !== targetKey)).slice(0, 2);
+    const distractors = shuffle(Object.keys(Data.WORDS).filter((k) => k !== targetKey)).slice(0, optionCount() - 1);
     const options = shuffle([targetKey, ...distractors]);
 
     const speakQ = (onEnd) => {
@@ -1154,8 +1270,7 @@
           card.classList.add('is-correct');
           addMastered(target.word);
           recordCorrect();
-          Audio.speak(`Acertou! Está escrito ${target.word.toLowerCase()}!`);
-          scheduleStepAdvance(activeSession, activeSession.step, 1350);
+          advanceAfterSpeech((onEnd) => Audio.speak(`Acertou! Está escrito ${target.word.toLowerCase()}!`, { onEnd }));
         } else {
           card.classList.add('is-wrong');
           recordWrong();
@@ -1164,7 +1279,10 @@
       });
     });
 
-    setTimeout(() => speakQ(), 160);
+    setTimeout(() => {
+      if (readsAlone()) Audio.speak('Leia e toque na palavra certa!');
+      else speakQ();
+    }, 160);
   }
 
   /* ---------------- GAME 9: Story Reader with Karaoke Highlight ---------------- */
@@ -1176,7 +1294,8 @@
       return renderCurrentStep();
     }
 
-    const opts = shuffle(story.options);
+    const wrongOptions = shuffle(story.options.filter((o) => !o.correct)).slice(0, optionCount() - 1);
+    const opts = shuffle([...story.options.filter((o) => o.correct), ...wrongOptions]);
 
     const readAloud = (onEnd) => {
       const wordBtns = Array.from(document.querySelectorAll('.story-word-btn'));
@@ -1245,8 +1364,7 @@
           activeSession.locked = true;
           card.classList.add('is-correct');
           recordCorrect();
-          Audio.speak(`Isso mesmo! ${card.dataset.label.toLowerCase()}! Parabéns pela leitura!`);
-          scheduleStepAdvance(activeSession, activeSession.step, 1500);
+          advanceAfterSpeech((onEnd) => Audio.speak(`Isso mesmo! ${card.dataset.label.toLowerCase()}! Parabéns pela leitura!`, { onEnd }));
         } else {
           card.classList.add('is-wrong');
           recordWrong();
@@ -1255,7 +1373,10 @@
       });
     });
 
-    setTimeout(() => readAloud(), 220);
+    setTimeout(() => {
+      if (readsAlone()) Audio.speak('Leia a historinha e toque em cada palavra!');
+      else readAloud();
+    }, 220);
   }
 
   /* ---------------- Stage Completion & Celebration Modal ---------------- */
@@ -1263,6 +1384,14 @@
     const { world, stage, mistakes } = activeSession;
     const starsEarned = mistakes === 0 ? 3 : mistakes <= 2 ? 2 : 1;
     const prevBest = state.stages[stage.id] || 0;
+    // Two perfect stages in a row make it harder; many mistakes make it easier
+    if (stage.mode !== 'explore' && stage.mode !== 'syllable-blend') {
+      state.perfectRuns = mistakes === 0 ? state.perfectRuns + 1 : 0;
+      if (state.perfectRuns >= 2 || mistakes >= 4) {
+        state.adapt = Math.max(-1, Math.min(1, state.adapt + (mistakes >= 4 ? -1 : 1)));
+        state.perfectRuns = 0;
+      }
+    }
     if (starsEarned > prevBest) {
       state.totalStars += starsEarned - prevBest;
       state.stages[stage.id] = starsEarned;
@@ -1310,7 +1439,8 @@
     }
 
     document.getElementById('modal-celebration').classList.remove('hidden');
-    Audio.speak(`Parabéns! Você completou a fase ${stage.title} com ${starsEarned} estrelas!`);
+    const starsSpoken = ['uma estrela', 'duas estrelas', 'três estrelas'][starsEarned - 1];
+    Audio.speak(`Parabéns! Você completou a fase ${stage.title.replace(/( com)?[.?!]+/g, '')} com ${starsSpoken}!`);
 
     document.getElementById('btn-celeb-replay').onclick = () => {
       document.getElementById('modal-celebration').classList.add('hidden');
@@ -1327,8 +1457,638 @@
     };
   }
 
+  /* ---------------- Profile Window ---------------- */
+  const modalProfile = document.getElementById('modal-profile');
+  const profileBody = document.getElementById('profile-body');
+
+  function setProfileHeader(title, subtitle) {
+    document.getElementById('profile-title').textContent = title;
+    document.getElementById('profile-subtitle').textContent = subtitle;
+  }
+
+  function updateProfileChip() {
+    const chip = document.getElementById('btn-profile');
+    chip.innerHTML = profile
+      ? `<span class="profile-chip-art">${Art.renderArt(profile.avatar, '')}</span><span class="profile-chip-name">${esc(profile.name)}</span>`
+      : '<span class="btn-icon" aria-hidden="true">👤</span><span class="profile-chip-name">Criar perfil</span>';
+    chip.setAttribute('aria-label', profile ? `Perfil de ${profile.name}. Trocar de perfil` : 'Criar perfil');
+  }
+
+  function useProfile(id) {
+    profile = book.profiles.find((p) => p.id === id) || null;
+    book.activeId = profile ? profile.id : null;
+    saveBook();
+    state = loadState();
+    syncAudioPrefs();
+    updateTopStats();
+    updateProfileChip();
+    renderHome();
+  }
+
+  function openProfiles() {
+    stopTraining();
+    Audio.stopSpeech();
+    if (book.profiles.length) renderProfilePicker();
+    else renderProfileForm(null);
+    modalProfile.classList.remove('hidden');
+  }
+
+  function renderProfilePicker() {
+    setProfileHeader('Quem vai brincar?', 'Toque no seu desenho');
+    profileBody.innerHTML = `
+      <div class="profile-grid">
+        ${book.profiles.map((p) => `
+          <button class="profile-card ${profile && p.id === profile.id ? 'is-active' : ''}" data-profile="${p.id}" type="button">
+            <span class="profile-card-art">${Art.renderArt(p.avatar, '')}</span>
+            <span class="profile-card-name">${esc(p.name)}</span>
+            <span class="profile-card-age">${p.age >= 9 ? '9 anos ou mais' : `${p.age} anos`}</span>
+          </button>
+        `).join('')}
+        <button class="profile-card is-new" id="btn-new-profile" type="button">
+          <span class="profile-card-art profile-plus" aria-hidden="true">+</span>
+          <span class="profile-card-name">Novo perfil</span>
+        </button>
+      </div>
+    `;
+    profileBody.querySelectorAll('[data-profile]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        Audio.sfx.correct();
+        useProfile(btn.dataset.profile);
+        modalProfile.classList.add('hidden');
+        Audio.speak('Oi! Que bom ter você aqui! Vamos brincar?');
+      });
+    });
+    document.getElementById('btn-new-profile').addEventListener('click', () => {
+      Audio.sfx.tap();
+      renderProfileForm(null);
+    });
+  }
+
+  function renderProfileForm(editing) {
+    const draft = editing
+      ? { ...editing }
+      : { name: '', age: null, level: null, avatar: AVATARS[book.profiles.length % AVATARS.length] };
+    let levelTouched = !!editing;
+    setProfileHeader(editing ? 'Editar perfil' : 'Novo perfil', 'Para um adulto preencher com a criança');
+
+    profileBody.innerHTML = `
+      <form id="profile-form" class="profile-form" novalidate>
+        <label class="field-label" for="profile-name">Nome ou apelido</label>
+        <input id="profile-name" class="kid-input" type="text" maxlength="14" autocomplete="off" />
+
+        <div class="field-label" id="lbl-age">Idade</div>
+        <div class="choice-row" role="group" aria-labelledby="lbl-age">
+          ${[3, 4, 5, 6, 7, 8, 9].map((n) => `<button type="button" class="choice-chip" data-age="${n}">${n === 9 ? '9 ou mais' : n}</button>`).join('')}
+        </div>
+
+        <div class="field-label" id="lbl-level">O que já sabe?</div>
+        <div class="level-list" role="group" aria-labelledby="lbl-level">
+          ${LEVELS.map((l) => `
+            <button type="button" class="level-choice" data-level="${l.id}">
+              <span class="level-emoji" aria-hidden="true">${l.emoji}</span>
+              <span>${l.label}</span>
+            </button>`).join('')}
+        </div>
+
+        <div class="field-label" id="lbl-avatar">Desenho</div>
+        <div class="choice-row" role="group" aria-labelledby="lbl-avatar">
+          ${AVATARS.map((a) => `<button type="button" class="avatar-choice" data-avatar="${a}" aria-label="${a}">${Art.renderArt(a, '')}</button>`).join('')}
+        </div>
+
+        <p id="profile-error" class="form-error hidden" role="alert"></p>
+        <p class="form-note">Tudo fica guardado só neste aparelho.</p>
+        <div class="form-actions">
+          ${editing ? '<button type="button" id="btn-delete-profile" class="kid-btn kid-btn-danger">Apagar perfil</button>'
+            : book.profiles.length ? '<button type="button" id="btn-cancel-profile" class="kid-btn kid-btn-secondary">Voltar</button>' : ''}
+          <button type="submit" class="kid-btn kid-btn-primary">${editing ? 'Salvar' : 'Criar perfil'}</button>
+        </div>
+      </form>
+    `;
+
+    const nameEl = document.getElementById('profile-name');
+    const errorEl = document.getElementById('profile-error');
+    nameEl.value = draft.name;
+
+    function sync() {
+      const mark = (sel, on) => profileBody.querySelectorAll(sel).forEach((b) => {
+        const active = on(b.dataset);
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', String(active));
+      });
+      mark('[data-age]', (d) => Number(d.age) === draft.age);
+      mark('[data-level]', (d) => d.level === draft.level);
+      mark('[data-avatar]', (d) => d.avatar === draft.avatar);
+    }
+    sync();
+
+    profileBody.querySelectorAll('.choice-chip, .level-choice, .avatar-choice').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        Audio.sfx.tap();
+        if (btn.dataset.age) {
+          draft.age = Number(btn.dataset.age);
+          if (!levelTouched) draft.level = suggestedLevel(draft.age);
+        }
+        if (btn.dataset.level) {
+          draft.level = btn.dataset.level;
+          levelTouched = true;
+        }
+        if (btn.dataset.avatar) draft.avatar = btn.dataset.avatar;
+        sync();
+      });
+    });
+
+    const cancel = document.getElementById('btn-cancel-profile');
+    if (cancel) cancel.addEventListener('click', () => { Audio.sfx.tap(); renderProfilePicker(); });
+
+    const del = document.getElementById('btn-delete-profile');
+    if (del) {
+      del.addEventListener('click', () => {
+        if (!confirm(`Apagar o perfil de ${editing.name}, com as estrelas e figurinhas?`)) return;
+        try { localStorage.removeItem(`${STORAGE_KEY}:${editing.id}`); } catch (_) {}
+        book.profiles = book.profiles.filter((p) => p.id !== editing.id);
+        useProfile(book.profiles.length ? book.profiles[0].id : null);
+        openProfiles();
+      });
+    }
+
+    document.getElementById('profile-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      draft.name = nameEl.value.trim();
+      const problem = !draft.name ? 'Escreva o nome ou apelido.' : !draft.age ? 'Escolha a idade.' : '';
+      errorEl.textContent = problem;
+      errorEl.classList.toggle('hidden', !problem);
+      if (problem) return;
+
+      if (editing) {
+        const levelChanged = editing.level !== draft.level || editing.age !== draft.age;
+        Object.assign(editing, draft);
+        if (levelChanged) {
+          state.adapt = 0;
+          state.perfectRuns = 0;
+          saveState();
+        }
+        useProfile(editing.id);
+      } else {
+        const created = { ...draft, id: `p${Date.now().toString(36)}` };
+        // The first profile keeps whatever was already played on this device
+        const inherited = book.profiles.length ? defaultState() : loadState();
+        if (created.level === 'nada') inherited.rateMode = 'slow';
+        book.profiles.push(created);
+        profile = created;
+        state = inherited;
+        saveState();
+        if (book.profiles.length === 1) {
+          try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+        }
+        useProfile(created.id);
+      }
+      modalProfile.classList.add('hidden');
+      Audio.sfx.levelUp();
+      if (!editing) {
+        setTimeout(() => {
+          if (document.body.dataset.view === 'home') Audio.speak('Oi! Que bom ter você aqui! Vamos brincar?');
+        }, 900);
+      }
+    });
+  }
+
+  /* ---------------- Treine com a IA: Guided Reading Aloud ---------------- */
+  const Reading = window.IlhaLeitura;
+  const TRAIN_SIZE = 5;
+  const TRAIN_FIRST_WORDS = ['BOLA', 'CASA', 'GATO', 'PATO', 'SAPO'];
+  const TRAIN_MODES = [
+    { id: 'letras', emoji: '🔤', title: 'Letras', desc: 'Diga o nome da letra ou do desenho.' },
+    { id: 'palavras', emoji: '🧩', title: 'Palavras', desc: 'Leia palavras divididas em sílabas.' },
+    { id: 'textos', emoji: '📖', title: 'Textos', desc: 'Leia frases curtas, palavra por palavra.' }
+  ];
+  const MIC_PROBLEMS = {
+    'not-allowed': 'O microfone está bloqueado. Um adulto pode liberar no ícone ao lado do endereço do site.',
+    'no-mic': 'Não encontrei um microfone neste aparelho.',
+    network: 'O treino com microfone precisa de internet.',
+    unsupported: 'Este navegador não entende a fala. Use o Chrome para treinar com o microfone.'
+  };
+  let training = null;
+
+  function stopTraining() {
+    if (!training) return;
+    training.token += 1;
+    clearTimeout(training.timer);
+    if (training.listener) training.listener.cancel();
+    training.listener = null;
+    if (training.phase) setTrainPhase('idle');
+  }
+
+  function leaveTraining() {
+    stopTraining();
+    training = null;
+  }
+
+  function openTraining() {
+    clearStepTimer();
+    Audio.stopSpeech();
+    leaveTraining();
+    activeSession = null;
+    if (!book.micAllowed && Reading.isSupported()) renderMicConsent();
+    else renderTrainMenu();
+  }
+
+  function setView(name) {
+    document.body.dataset.view = name;
+    btnHome.classList.toggle('hidden', name === 'home');
+    window.scrollTo(0, 0);
+  }
+
+  function renderMicConsent() {
+    setView('train');
+    const a = Math.floor(Math.random() * 5) + 3;
+    const b = Math.floor(Math.random() * 5) + 2;
+    lastHintFn = () => Audio.speak('Treine com a IA');
+    mainEl.innerHTML = `
+      <section class="stage-map-card consent-card">
+        <h2 class="consent-title">🎤 Um adulto precisa autorizar</h2>
+        <ul class="consent-list">
+          <li>O treino usa o microfone para saber o que a criança leu.</li>
+          <li>O Chrome pode enviar a voz pela internet ao serviço de reconhecimento de fala dele.</li>
+          <li>O jogo não grava nem guarda a voz. Só usa o texto que volta.</li>
+          <li>Dá para desligar quando quiser na Área dos Pais.</li>
+        </ul>
+        <form id="consent-form" class="consent-form" novalidate>
+          <label for="consent-input" class="field-label">Quanto é ${a} + ${b}?</label>
+          <div class="parent-gate-row">
+            <input id="consent-input" class="kid-input is-short" type="text" inputmode="numeric" maxlength="3" autocomplete="off" />
+            <button type="submit" class="kid-btn kid-btn-primary">Autorizar microfone</button>
+          </div>
+          <p id="consent-error" class="form-error hidden" role="alert">Quase! Tente de novo.</p>
+        </form>
+        <button id="btn-no-mic" class="kid-link-btn" type="button">Treinar sem microfone</button>
+      </section>
+    `;
+    document.getElementById('consent-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (document.getElementById('consent-input').value.trim() !== String(a + b)) {
+        document.getElementById('consent-error').classList.remove('hidden');
+        return;
+      }
+      book.micAllowed = true;
+      saveBook();
+      Audio.sfx.correct();
+      renderTrainMenu();
+    });
+    document.getElementById('btn-no-mic').addEventListener('click', () => {
+      Audio.sfx.tap();
+      renderTrainMenu();
+    });
+  }
+
+  function renderTrainMenu() {
+    leaveTraining();
+    setView('train');
+    const suggested = !profile || profile.level === 'nada' || profile.level === 'letras' ? 'letras'
+      : profile.level === 'silabas' ? 'palavras' : 'textos';
+    lastHintFn = () => Audio.speak('Escolha o que você quer ler!');
+    mainEl.innerHTML = `
+      <section class="stage-map-card" style="--world-color:var(--pink); --world-dark:var(--pink-dark); --world-soft:#fff0f7;">
+        <div class="world-banner">
+          <div class="world-banner-emoji" aria-hidden="true">🎤</div>
+          <div>
+            <h2>Treine com a IA</h2>
+            <p>Leia em voz alta e receba ajuda quando precisar!</p>
+          </div>
+        </div>
+        <div class="stages-path">
+          ${TRAIN_MODES.map((m) => {
+            const best = state.training[m.id] || 0;
+            return `
+              <button class="stage-tile ${best > 0 ? 'is-completed' : ''}" data-train="${m.id}" type="button">
+                <div class="stage-num-row">
+                  <span class="stage-num-pill">${m.id === suggested && profile ? 'Comece aqui' : 'Treino'}</span>
+                  <span class="train-best">⭐ ${best}/${TRAIN_SIZE}</span>
+                </div>
+                <h3 class="stage-title">${m.emoji} ${m.title}</h3>
+                <div class="stage-mode-tag">${m.desc}</div>
+              </button>`;
+          }).join('')}
+        </div>
+      </section>
+    `;
+    mainEl.querySelectorAll('[data-train]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        Audio.sfx.tap();
+        startTraining(btn.dataset.train);
+      });
+    });
+    Audio.speak('Escolha o que você quer ler!');
+  }
+
+  function buildTrainItems(mode) {
+    if (mode === 'letras') {
+      const keys = profile && profile.level === 'nada' ? ['A', 'E', 'I', 'O', 'U'] : Object.keys(Data.ALPHABET);
+      return shuffle(keys).slice(0, TRAIN_SIZE).map((k) => {
+        const l = Data.ALPHABET[k];
+        return {
+          art: l.art,
+          caption: l.word,
+          words: [{ parts: [k], say: l.tts, accept: [l.tts, k, l.word, l.wordTts] }],
+          help: [l.tts, `${l.tts} de ${l.wordTts}`]
+        };
+      });
+    }
+    if (mode === 'palavras') {
+      const all = Object.keys(Data.WORDS);
+      const pool = !state.training.palavras ? TRAIN_FIRST_WORDS
+        : readsAlone() ? all : all.filter((k) => Data.WORDS[k].syllables.length === 2);
+      return shuffle(pool).slice(0, TRAIN_SIZE).map((k) => {
+        const w = Data.WORDS[k];
+        const say = w.word.toLowerCase();
+        return {
+          art: w.art,
+          words: [{ parts: w.syllables, say, accept: [say] }],
+          help: [...w.syllables.map((s) => ({ text: Data.getSyllableTts(s), delay: 260 })), say]
+        };
+      });
+    }
+    const pool = readsAlone() ? Data.STORIES : Data.STORIES.filter((s) => s.words.length <= 5);
+    return shuffle(pool).slice(0, TRAIN_SIZE).map((s) => ({
+      art: s.art,
+      words: s.words.map((w) => {
+        const say = w.replace(/[.,!?]/g, '');
+        return { parts: [w], say, accept: [say], small: say.length <= 2 };
+      }),
+      help: [s.words.join(' ')]
+    }));
+  }
+
+  function startTraining(mode) {
+    leaveTraining();
+    training = { mode, items: buildTrainItems(mode), step: 0, stars: 0, token: 0, timer: null, listener: null, phase: null };
+    renderTrainStep();
+  }
+
+  function renderTrainStep() {
+    if (training.step >= training.items.length) return finishTraining();
+    const t = training;
+    const item = t.items[t.step];
+    const canListen = Reading.isSupported() && book.micAllowed;
+    Object.assign(t, { read: new Set(), focus: null, tries: 0, silences: 0, phase: null });
+    setView('train');
+    lastHintFn = () => trainHelp();
+
+    const modeInfo = TRAIN_MODES.find((m) => m.id === t.mode);
+    let color = 0;
+    mainEl.innerHTML = `
+      <section class="game-frame">
+        <div class="game-top-bar">
+          <button id="btn-back-train" class="back-stage-btn" type="button">⬅️ Treinos</button>
+          <div class="game-stage-meta">
+            <span class="game-stage-label">Treine com a IA</span>
+            <span class="game-stage-title">${modeInfo.title}</span>
+          </div>
+          <div class="game-progress-wrap">
+            <div class="game-progress-bar"><div class="game-progress-fill" style="width:${(t.step / t.items.length) * 100}%"></div></div>
+            <span class="game-step-text">${t.step + 1}/${t.items.length}</span>
+          </div>
+        </div>
+        <div class="game-arena train-arena">
+          <div id="train-art" class="train-art ${t.mode === 'letras' ? '' : 'is-waiting'}">${Art.renderArt(item.art, '')}</div>
+          ${item.caption ? `<div class="train-caption">${item.caption}</div>` : ''}
+          <div class="train-text is-${t.mode}">
+            ${item.words.map((w, i) => `<span class="train-word" data-word="${i}">${
+              w.parts.map((p, j) => `<span class="train-part tone-${color++ % 2}" data-part="${j}">${p}</span>`).join(t.mode === 'palavras' ? '<span class="train-dash">-</span>' : '')
+            }</span>`).join(' ')}
+          </div>
+          <p id="train-status" class="train-status" role="status" aria-live="polite"></p>
+          ${canListen ? `
+            <button id="btn-mic" class="mic-btn" type="button">
+              <span class="mic-icon" aria-hidden="true">🎤</span>
+              <span id="mic-label">Toque e leia</span>
+            </button>` : `
+            <button id="btn-read-done" class="kid-btn kid-btn-primary" type="button">✅ Já li!</button>`}
+          <div class="story-controls-row">
+            <button id="btn-train-help" class="kid-btn kid-btn-sun" type="button">🤝 Me ajude a ler</button>
+            <button id="btn-train-skip" class="kid-btn kid-btn-secondary" type="button">Pular</button>
+          </div>
+        </div>
+      </section>
+    `;
+
+    document.getElementById('btn-back-train').addEventListener('click', () => { Audio.sfx.tap(); renderTrainMenu(); });
+    document.getElementById('btn-train-help').addEventListener('click', () => { Audio.sfx.tap(); trainHelp(); });
+    document.getElementById('btn-train-skip').addEventListener('click', () => { Audio.sfx.tap(); nextTrainItem(); });
+    if (canListen) {
+      document.getElementById('btn-mic').addEventListener('click', () => {
+        if (t.phase === 'listening') t.listener.stop();
+        else if (t.phase !== 'done') trainListen();
+      });
+      setTrainPhase('idle');
+      if (t.step === 0) Audio.speak('Toque no microfone e leia em voz alta!');
+    } else {
+      // Without a microphone: listen and repeat, with no grading
+      setTrainStatus(book.micAllowed ? MIC_PROBLEMS.unsupported : 'Leia em voz alta. Se precisar, peça ajuda!');
+      document.getElementById('btn-read-done').addEventListener('click', () => { Audio.sfx.correct(); nextTrainItem(); });
+    }
+  }
+
+  function setTrainStatus(text) {
+    const el = document.getElementById('train-status');
+    if (el) el.textContent = text;
+  }
+
+  function setTrainPhase(phase, status = '') {
+    training.phase = phase;
+    const mic = document.getElementById('btn-mic');
+    if (!mic) return;
+    mic.classList.toggle('is-listening', phase === 'listening');
+    mic.classList.toggle('is-starting', phase === 'starting');
+    document.getElementById('mic-label').textContent = phase === 'listening' ? 'Estou ouvindo…'
+      : phase === 'starting' ? 'Preparando…' : 'Toque e leia';
+    setTrainStatus(status);
+  }
+
+  // Speak, then continue. Tapping the microphone or another button cancels the continuation.
+  function trainSay(sequence, then) {
+    const t = training;
+    if (t.listener) t.listener.cancel();
+    t.listener = null;
+    clearTimeout(t.timer);
+    const token = ++t.token;
+    const proceed = () => {
+      if (training !== t || t.token !== token) return;
+      t.token += 1;
+      clearTimeout(t.timer);
+      then();
+    };
+    t.timer = setTimeout(proceed, 15000);
+    Audio.speakSequence(sequence, proceed);
+  }
+
+  function paintTraining(doubt = null) {
+    training.items[training.step].words.forEach((w, i) => {
+      w.parts.forEach((_, j) => {
+        const el = document.querySelector(`.train-word[data-word="${i}"] [data-part="${j}"]`);
+        const read = training.read.has(i);
+        el.classList.toggle('is-read', read);
+        el.classList.toggle('is-doubt', !read && !!doubt && doubt.word === i && (doubt.part === null || doubt.part === j));
+      });
+    });
+  }
+
+  function trainHelp() {
+    if (!training || training.phase === 'done') return;
+    const item = training.items[training.step];
+    setTrainPhase('talking', 'Escute com atenção.');
+    const canListen = !!document.getElementById('btn-mic');
+    trainSay(['Vamos ler juntos! Escute.', 300, ...item.help, 200, 'Agora é a sua vez!'], () => {
+      if (canListen) trainListen();
+      else setTrainStatus('Agora é a sua vez!');
+    });
+  }
+
+  function trainListen() {
+    const t = training;
+    const item = t.items[t.step];
+    t.token += 1;
+    clearTimeout(t.timer);
+    if (t.listener) t.listener.cancel();
+    Audio.stopSpeech();
+    const pending = t.focus !== null ? [t.focus] : item.words.map((_, i) => i).filter((i) => !t.read.has(i));
+    const token = t.token;
+    const isCurrent = () => training === t && t.token === token;
+    setTrainPhase('starting');
+
+    t.listener = Reading.listen(pending.map((i) => item.words[i]), {
+      onListening: () => { if (isCurrent()) setTrainPhase('listening', t.focus !== null ? 'Leia a palavra destacada.' : 'Leia em voz alta.'); },
+      onProgress: (result) => {
+        if (!isCurrent()) return;
+        result.read.forEach((n) => t.read.add(pending[n]));
+        paintTraining();
+      },
+      onDone: (result, reason) => {
+        if (!isCurrent()) return;
+        t.listener = null;
+        result.read.forEach((n) => t.read.add(pending[n]));
+        paintTraining();
+        afterReading(pending, result, reason);
+      }
+    });
+  }
+
+  function afterReading(pending, result, reason) {
+    const t = training;
+    const item = t.items[t.step];
+    if (MIC_PROBLEMS[reason]) {
+      setTrainPhase('idle', MIC_PROBLEMS[reason]);
+      return;
+    }
+    if (t.read.size === item.words.length) {
+      trainSuccess(item);
+      return;
+    }
+    if (t.focus !== null && t.read.has(t.focus)) {
+      // Got the tricky word: carry on with the rest of the sentence
+      t.focus = null;
+      t.tries = 0;
+      Audio.sfx.correct();
+      setTrainPhase('talking', 'Isso! Continue lendo.');
+      trainSay(['Agora é a sua vez!'], trainListen);
+      return;
+    }
+    const heardSomething = !!result.near || result.read.size > 0;
+    if (!heardSomething) {
+      // Never call it a mistake when we are not sure what was said
+      t.silences += 1;
+      if (t.silences >= 3) {
+        setTrainPhase('idle', 'Toque no microfone quando quiser ler, ou peça ajuda.');
+        return;
+      }
+      setTrainPhase('talking', 'Não ouvi direito. Vamos tentar de novo?');
+      trainSay(['Não ouvi direito. Vamos tentar mais uma vez?'], trainListen);
+      return;
+    }
+
+    t.silences = 0;
+    t.tries += 1;
+    if (t.tries >= 3) {
+      setTrainPhase('talking', 'Vamos ler juntos!');
+      trainSay(['Vamos ler juntos! Escute.', 300, ...item.help, 400, 'Você tentou muito bem! Vamos para a próxima!'], nextTrainItem);
+      return;
+    }
+    const firstMissing = item.words.findIndex((w, i) => !t.read.has(i) && !w.small);
+    const nearIdx = result.near ? pending[result.near.index] : -1;
+    const wordIdx = nearIdx >= 0 && !t.read.has(nearIdx) ? nearIdx : Math.max(0, firstMissing);
+    const word = item.words[wordIdx];
+    const partIdx = word.parts.length > 1 && nearIdx === wordIdx ? Reading.wrongSyllable(word.parts, result.near.heard) : null;
+    t.focus = wordIdx;
+    paintTraining({ word: wordIdx, part: partIdx });
+    Audio.sfx.tap();
+    setTrainPhase('talking', 'Olhe a parte destacada.');
+    trainSay(['Opa! Olha essa parte destacada.', 200, ...explainPart(word, partIdx), 250, 'Vamos tentar de novo?'], trainListen);
+  }
+
+  // "Bê com á faz bá!", then the whole word
+  function explainPart(word, partIdx) {
+    if (partIdx === null) return [word.say];
+    const syl = word.parts[partIdx];
+    const info = Data.SYLLABLES[syl];
+    if (!info) return [Data.getSyllableTts(syl), word.say];
+    return [Data.ALPHABET[info.c].tts, `com ${Data.ALPHABET[info.v].tts}`, `faz ${info.tts}!`, word.say];
+  }
+
+  function trainSuccess(item) {
+    const t = training;
+    t.stars += 1;
+    document.getElementById('train-art').classList.remove('is-waiting');
+    item.words.forEach((w) => { if (!w.small) addMastered(w.say); });
+    setTrainPhase('done', 'Você leu certinho! ⭐');
+    Audio.sfx.correct();
+    fireConfetti(40);
+    trainSay([200, pick(['Muito bem! Você leu certinho!', 'Isso! Que leitura linda!', 'Uau! Você acertou!'])], nextTrainItem);
+  }
+
+  function nextTrainItem() {
+    stopTraining();
+    Audio.stopSpeech();
+    training.step += 1;
+    renderTrainStep();
+  }
+
+  function finishTraining() {
+    const t = training;
+    const best = state.training[t.mode] || 0;
+    if (t.stars > best) {
+      state.totalStars += t.stars - best;
+      state.training[t.mode] = t.stars;
+    }
+    saveState();
+    updateTopStats(t.stars > best ? 'stat-stars-count' : null);
+    checkAndUnlockStickers();
+    const mode = t.mode;
+    leaveTraining();
+    lastHintFn = () => Audio.speak('Treino completo! Parabéns pela leitura!');
+    mainEl.innerHTML = `
+      <section class="game-frame">
+        <div class="game-arena train-arena">
+          <div class="train-art">${Art.renderArt('lumi', '')}</div>
+          <h2 class="celeb-title">Treino completo!</h2>
+          <div class="train-result" aria-label="${t.stars} de ${TRAIN_SIZE} estrelas">
+            ${Array.from({ length: TRAIN_SIZE }, (_, i) => `<span class="celeb-star ${i < t.stars ? '' : 'dim'}">⭐</span>`).join('')}
+          </div>
+          <div class="celeb-actions">
+            <button id="btn-train-menu" class="kid-btn kid-btn-secondary" type="button">Escolher outro</button>
+            <button id="btn-train-again" class="kid-btn kid-btn-primary" type="button">Treinar de novo</button>
+          </div>
+        </div>
+      </section>
+    `;
+    document.getElementById('btn-train-again').addEventListener('click', () => { Audio.sfx.tap(); startTraining(mode); });
+    document.getElementById('btn-train-menu').addEventListener('click', () => { Audio.sfx.tap(); renderTrainMenu(); });
+    Audio.sfx.levelUp();
+    fireConfetti(80);
+    Audio.speak('Treino completo! Parabéns pela leitura!');
+  }
+
   /* ---------------- Sticker Album Modal ---------------- */
   function openStickersModal() {
+    stopTraining();
     const grid = document.getElementById('stickers-grid');
     document.getElementById('stickers-subtitle').textContent =
       `Você colecionou ${state.stickers.length} de ${Data.STICKERS.length} figurinhas!`;
@@ -1352,6 +2112,7 @@
   let gateAnswer = 7;
 
   function openParentsModal() {
+    stopTraining();
     const a = Math.floor(Math.random() * 5) + 3;
     const b = Math.floor(Math.random() * 5) + 2;
     gateAnswer = a + b;
@@ -1363,21 +2124,12 @@
     document.getElementById('modal-parents').classList.remove('hidden');
   }
 
-  function populateVoicesDropdown() {
-    const sel = document.getElementById('voice-select');
-    const status = document.getElementById('voice-status');
-    const voices = Audio.refreshVoices();
-    if (!sel || !status) return;
-    if (!Audio.hasSpeechSupport() || voices.length === 0) {
-      status.textContent = 'Voz indisponível neste navegador (use Chrome ou Edge para voz pt-BR).';
-      sel.innerHTML = '<option>Sem voz disponível</option>';
-      return;
-    }
-    const current = Audio.getSelectedVoiceURI();
-    sel.innerHTML = voices
-      .map((v) => `<option value="${v.voiceURI}" ${v.voiceURI === current ? 'selected' : ''}>${v.name} (${v.lang})</option>`)
+  function renderNarratorSelect() {
+    const current = Audio.getNarrator();
+    document.getElementById('voice-select').innerHTML = Audio.narrators
+      .map((n) => `<option value="${n.id}" ${n === current ? 'selected' : ''}>${n.icon} ${n.name}</option>`)
       .join('');
-    status.textContent = `${voices.length} ${voices.length === 1 ? 'voz encontrada' : 'vozes encontradas'}`;
+    document.getElementById('voice-status').textContent = current.desc;
   }
 
   function renderParentDashboard() {
@@ -1385,7 +2137,13 @@
     document.getElementById('toggle-sfx').checked = state.sfxEnabled;
     document.getElementById('rate-slow').classList.toggle('active', state.rateMode === 'slow');
     document.getElementById('rate-normal').classList.toggle('active', state.rateMode === 'normal');
-    populateVoicesDropdown();
+    renderNarratorSelect();
+    document.getElementById('toggle-mic').checked = book.micAllowed;
+    document.getElementById('parent-profile').innerHTML = profile ? `
+      <span class="profile-card-art is-small">${Art.renderArt(profile.avatar, '')}</span>
+      <span class="parent-profile-text"><strong>${esc(profile.name)}, ${profile.age >= 9 ? '9 anos ou mais' : `${profile.age} anos`}</strong>
+        <span class="setting-desc">${levelOf(profile).label}</span></span>` : '<span class="setting-desc">Nenhum perfil criado ainda.</span>';
+    document.getElementById('btn-edit-profile').textContent = profile ? 'Editar perfil' : 'Criar perfil';
 
     const progList = document.getElementById('parent-progress-list');
     progList.innerHTML = Data.WORLDS.map((w) => {
@@ -1415,6 +2173,29 @@
   document.getElementById('brand-logo').addEventListener('click', () => {
     Audio.sfx.tap();
     renderHome();
+  });
+
+  document.getElementById('btn-profile').addEventListener('click', () => {
+    Audio.sfx.tap();
+    openProfiles();
+  });
+
+  document.getElementById('btn-edit-profile').addEventListener('click', () => {
+    Audio.sfx.tap();
+    document.getElementById('modal-parents').classList.add('hidden');
+    renderProfileForm(profile);
+    modalProfile.classList.remove('hidden');
+  });
+
+  document.getElementById('toggle-mic').addEventListener('change', (e) => {
+    book.micAllowed = e.target.checked;
+    saveBook();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    stopTraining();
+    Audio.stopSpeech();
   });
 
   document.getElementById('btn-stickers').addEventListener('click', () => {
@@ -1466,8 +2247,7 @@
 
   // Parent Gate & Controls
   document.getElementById('parent-gate-submit').addEventListener('click', () => {
-    const val = Number(document.getElementById('parent-gate-input').value);
-    if (val === gateAnswer) {
+    if (document.getElementById('parent-gate-input').value.trim() === String(gateAnswer)) {
       document.getElementById('parent-gate').classList.add('hidden');
       document.getElementById('parent-content').classList.remove('hidden');
       renderParentDashboard();
@@ -1509,16 +2289,20 @@
   });
 
   document.getElementById('voice-select').addEventListener('change', (e) => {
-    Audio.setSelectedVoiceURI(e.target.value);
+    state.narrator = e.target.value;
+    syncAudioPrefs();
+    saveState();
+    renderNarratorSelect();
+    Audio.speak(Audio.getNarrator().hello);
   });
 
   document.getElementById('btn-test-voice').addEventListener('click', () => {
-    Audio.speak('Olá! Bem-vindo à Ilha das Letras! Vamos aprender a ler brincando!');
+    Audio.speak(Audio.getNarrator().hello);
   });
 
   document.getElementById('btn-reset-progress').addEventListener('click', () => {
-    if (confirm('Tem certeza que deseja reiniciar todas as estrelas, figurinhas e fases?')) {
-      state = defaultState();
+    if (confirm('Tem certeza que deseja reiniciar as estrelas, figurinhas e fases deste perfil?')) {
+      state = Object.assign(defaultState(), { narrator: state.narrator });
       saveState();
       syncAudioPrefs();
       updateTopStats();
@@ -1528,10 +2312,10 @@
     }
   });
 
-  Audio.onVoicesUpdated = () => populateVoicesDropdown();
-
   /* ---------------- Boot ---------------- */
   syncAudioPrefs();
   updateTopStats();
+  updateProfileChip();
   renderHome();
+  openProfiles();
 })();
